@@ -61,6 +61,15 @@ set(SOURCES
 )
 
 add_executable(laptop_manager ${SOURCES})
+if(APPLE)
+    set_target_properties(laptop_manager PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_GUI_IDENTIFIER "ir.pcpapc172.laptops"
+        MACOSX_BUNDLE_BUNDLE_NAME "LaptopManager"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    )
+endif()
 
 target_link_libraries(laptop_manager PRIVATE
     Qt${QT_VERSION_MAJOR}::Core

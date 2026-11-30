@@ -1,0 +1,84 @@
+name: Build Intel Mac
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos-intel:
+    name: macOS Intel x64
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v3
+        with:
+          version: '6.6.2'
+          host: mac
+          target: desktop
+          arch: clang_64
+
+      - name: Configure Intel release
+        run: >-
+          cmake -B build-macos -S . -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES=x86_64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build and test
+        run: |
+          cmake --build build-macos --parallel 3
+          ctest --test-dir build-macos --output-on-failure
+
+      - name: Bundle Qt and verify Intel architecture
+        run: |
+          mkdir -p dist-macos
+          cp -R build-macos/laptop_manager.app dist-macos/LaptopManager.app
+          macdeployqt dist-macos/LaptopManager.app -always-overwrite
+          test -f dist-macos/LaptopManager.app/Contents/PlugIns/sqldrivers/libqsqlite.dylib
+          test -f dist-macos/LaptopManager.app/Contents/PlugIns/platforms/libqcocoa.dylib
+          test -f dist-macos/LaptopManager.app/Contents/PlugIns/tls/libqsecuretransportbackend.dylib
+          lipo -verify_arch x86_64 dist-macos/LaptopManager.app/Contents/MacOS/laptop_manager
+          codesign --force --deep --sign - dist-macos/LaptopManager.app
+          codesign --verify --deep --strict dist-macos/LaptopManager.app
+
+      - name: Package Intel Mac app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent dist-macos/LaptopManager.app LaptopManager-macOS-Intel-x64.zip
+          hdiutil create -volname LaptopManager -srcfolder dist-macos -ov -format UDZO LaptopManager-macOS-Intel-x64.dmg
+          shasum -a 256 LaptopManager-macOS-Intel-x64.zip LaptopManager-macOS-Intel-x64.dmg > SHA256SUMS-macOS-Intel
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LaptopManager-macOS-Intel-x64
+          if-no-files-found: error
+          path: |
+            LaptopManager-macOS-Intel-x64.zip
+            LaptopManager-macOS-Intel-x64.dmg
+            SHA256SUMS-macOS-Intel
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build-macos-intel
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LaptopManager-macOS-Intel-x64
+          path: dist-release
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist-release/*
