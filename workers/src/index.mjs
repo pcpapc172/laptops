@@ -231,6 +231,26 @@ export class LaptopDatabase extends DurableObject {
         throw new HttpError(404, "Not found");
       return json(this.exportData());
     }
+    if (path === "/__migration/sync" && method === "POST") {
+      if (!this.env.MIGRATION_SECRET || request.headers.get("Authorization") !== "Bearer " + this.env.MIGRATION_SECRET)
+        throw new HttpError(404, "Not found");
+      const body = await this.readBody(request);
+      identity(body.user_id);identity(body.device_id);
+      const owner = this.one("SELECT * FROM users WHERE id=? AND active=1", body.user_id);
+      if (!owner) throw new HttpError(403, "حساب تغییر محلی فعال نیست.");
+      // Operator-authorized repair uses the original account's current role,
+      // device and batch IDs. It cannot bypass domain rules or rewrite receipts.
+      // The ephemeral session never leaves the object and is always revoked.
+      const sessionHash = await sha(token());
+      this.sql.exec("INSERT INTO sessions VALUES(?,?,?,?)", sessionHash, owner.id, body.device_id, now()+60);
+      console.log("Operator-authorized outbox sync", owner.id, body.device_id,
+        Array.isArray(body.batches) ? body.batches.map(b => b.id) : []);
+      try {
+        return await this.exchange({ ...owner, device_id: body.device_id, token_hash: sessionHash }, body);
+      } finally {
+        this.sql.exec("DELETE FROM sessions WHERE token_hash=?", sessionHash);
+      }
+    }
     if (path === "/v1/login" && method === "POST")
       return this.login(request, await this.readBody(request));
     if (path === "/v1/logout" && method === "POST") {

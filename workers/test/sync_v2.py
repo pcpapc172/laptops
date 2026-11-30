@@ -1,7 +1,7 @@
 """Mixed-version protocol checks on isolated staging objects, never production."""
 import concurrent.futures
 import uuid
-from workers.test.remote_contract import setup
+from workers.test.remote_contract import setup, SECRET
 
 
 def loan(number="V2-1"):
@@ -121,5 +121,28 @@ def test_concurrent_logins_and_sync_remain_available(tmp_path):
                 r = job.result()
                 assert r.status_code == 200, r.text
             assert sync.result().status_code == 200
+    finally:
+        client.close()
+
+
+def test_private_operator_sync_preserves_owner_and_revokes_ephemeral_session(tmp_path):
+    _, client, auth, device, headers = setup(tmp_path)
+    try:
+        operator = {"Authorization": "Bearer " + SECRET}
+        before = client.get("/__migration/export", headers=operator).json()
+        change = batch(auth, device, uuid.uuid4().hex, None, loan("REPAIR"))
+        body = dict(protocol=2, instance_id=auth["instance_id"], after=0,
+                    batches=[change], user_id=auth["user"]["id"], device_id=device)
+        assert client.post("/__migration/sync", json=body, headers=headers).status_code == 404
+        response = client.post("/__migration/sync", json=body, headers=operator)
+        assert response.status_code == 200, response.text
+        assert response.json()["results"][0]["status"] == "accepted"
+        after = client.get("/__migration/export", headers=operator).json()
+        assert len(after["tables"]["sessions"]) == len(before["tables"]["sessions"])
+        assert after["tables"]["receipts"][0]["user_id"] == auth["user"]["id"]
+        bad = {**body, "device_id": uuid.uuid4().hex}
+        assert client.post("/__migration/sync", json=bad, headers=operator).status_code == 403
+        final = client.get("/__migration/export", headers=operator).json()
+        assert len(final["tables"]["sessions"]) == len(before["tables"]["sessions"])
     finally:
         client.close()

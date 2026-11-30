@@ -173,6 +173,9 @@ add_executable(test_sync tests/test_sync.cpp src/db/DatabaseManager.cpp src/db/D
 target_link_libraries(test_sync PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Sql)
 add_test(NAME SyncStorageTest COMMAND test_sync)
 
+add_executable(sync_local EXCLUDE_FROM_ALL tools/sync_local.cpp src/db/DatabaseManager.cpp src/db/DatabaseManagerInventory.cpp src/sync/SyncStorage.cpp)
+target_link_libraries(sync_local PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Sql Qt${QT_VERSION_MAJOR}::Network)
+
 add_executable(test_sync_network tests/test_sync_network.cpp src/db/DatabaseManager.cpp src/db/DatabaseManagerInventory.cpp src/sync/SyncStorage.cpp src/sync/SyncEngine.cpp src/sync/OfflineCredentials.cpp)
 add_executable(test_sync_connection_pool tests/test_sync_connection_pool.cpp src/db/DatabaseManager.cpp src/db/DatabaseManagerInventory.cpp src/sync/SyncStorage.cpp src/sync/SyncEngine.cpp src/sync/OfflineCredentials.cpp)
 target_link_libraries(test_sync_connection_pool PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Sql Qt${QT_VERSION_MAJOR}::Network)
