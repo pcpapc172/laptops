@@ -9,6 +9,7 @@
 #include <QMap>
 #include <QSet>
 #include <QDebug>
+#include <algorithm>
 
 namespace {
 QString error;
@@ -166,6 +167,24 @@ QJsonObject SyncStorage::nextBatch() {
     // Freeze exact wire payload before sending; a restart must replay identical bytes and IDs.
     if(!run(db,"UPDATE sync_batches SET payload=? WHERE id=? AND payload IS NULL",{json(batch),batch["id"].toString()}))return {};
     return batch;
+}
+QJsonArray SyncStorage::pendingBatches(int limit) {
+    auto db=database();QSqlQuery q(db);QJsonArray result;
+    q.prepare("SELECT id,payload FROM sync_batches WHERE status='pending' AND user_id=? ORDER BY seq LIMIT ?");
+    q.addBindValue(setting("user_id"));q.addBindValue(std::max(1,std::min(20,limit)));
+    if(!q.exec())return result;
+    QList<QPair<QString,QVariant>> rows;
+    while(q.next())rows.append({q.value(0).toString(),q.value(1)});
+    q.finish();int bytes=0;
+    for(const auto& row:rows) {
+        auto batch=row.second.isNull()?wireBatch(db,row.first):object(row.second);
+        if(batch.isEmpty())break;
+        auto payload=json(batch);int size=payload.toUtf8().size();
+        if(!result.isEmpty()&&bytes+size>1024*1024)break;
+        if(row.second.isNull()&&!run(db,"UPDATE sync_batches SET payload=? WHERE id=? AND payload IS NULL",{payload,row.first}))break;
+        result.append(batch);bytes+=size;
+    }
+    return result;
 }
 
 bool SyncStorage::project(QSqlDatabase db) {

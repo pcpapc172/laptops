@@ -10,6 +10,7 @@
 #include <QRandomGenerator>
 #include <QPointer>
 #include <QDateTime>
+#include <QDebug>
 #include <algorithm>
 
 SyncEngine& SyncEngine::instance() {
@@ -48,7 +49,12 @@ void SyncEngine::requestAt(const QString& method,const QString& path,const QJson
     auto bytes=QJsonDocument(body).toJson(QJsonDocument::Compact);
     auto* reply=method=="GET"?m_network.get(request):m_network.sendCustomRequest(request,method.toLatin1(),bytes);
     int generation=m_generation;
-    QTimer::singleShot(15000,reply,[reply]{if(!reply->isFinished())reply->abort();});
+    QTimer::singleShot(15000,reply,[reply]{
+        if(!reply->isFinished()) {
+            reply->setProperty("syncDeadlineExceeded",true);
+            reply->abort();
+        }
+    });
     connect(reply,&QNetworkReply::finished,this,[this,reply,callback,generation,method,path,body,endpointText,fallback]{
         if(generation!=m_generation){reply->deleteLater();return;}
         m_lastHttpStatus=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -57,10 +63,29 @@ void SyncEngine::requestAt(const QString& method,const QString& path,const QJson
         bool ok=reply->error()==QNetworkReply::NoError&&m_lastHttpStatus>=200&&m_lastHttpStatus<300&&parse.error==QJsonParseError::NoError;
         QJsonValue value=document.isArray()?QJsonValue(document.array()):QJsonValue(document.object());
         QString why=document.object()["detail"].isString()?document.object()["detail"].toString():reply->errorString();
+        // Cloudflare can reject a request before the API runs (HTML/plain-text
+        // 403). That is a connectivity failure, not a revoked account. Never
+        // invalidate offline credentials unless the API returned its auth JSON.
+        if(m_lastHttpStatus==403&&!document.object()["detail"].isString()) {
+            m_lastHttpStatus=503;
+            why="شبکهٔ سرور درخواست را مسدود کرد؛ اتصال دوباره امتحان می‌شود.";
+        }
         bool temporary=(m_lastHttpStatus>=500&&m_lastHttpStatus<=599)||(m_lastHttpStatus==0&&reply->error()!=QNetworkReply::NoError);
+        const bool deadlineExceeded=reply->property("syncDeadlineExceeded").toBool();
+        const bool transportFailure=m_lastHttpStatus==0&&reply->error()!=QNetworkReply::NoError;
+        if(transportFailure) {
+            // An aborted reply can leave a stalled keep-alive connection in
+            // Qt's pool. Both hostnames can otherwise keep reusing their bad
+            // connections indefinitely while fresh connections work normally.
+            m_network.clearConnectionCache();
+        }
+        if(deadlineExceeded)why="مهلت اتصال به سرور تمام شد؛ اتصال تازه دوباره امتحان می‌شود.";
+        if(!ok)qWarning().noquote()<<"Sync request failed"<<method<<QUrl(endpointText).host()
+            <<QUrl(path).path()<<"HTTP"<<m_lastHttpStatus<<"network"<<m_lastNetworkError
+            <<"deadline"<<deadlineExceeded<<"connection pool reset"<<transportFailure;
         // Batch IDs make ambiguous POST replay safe. User creation has no receipt;
         // do not repeat that request automatically after an uncertain reply.
-        bool replaySafe=method=="GET"||path=="/v1/login"||path=="/v1/batches"||path=="/v1/logout";
+        bool replaySafe=method=="GET"||path=="/v1/login"||path=="/v1/batches"||path=="/v1/logout"||path=="/v2/sync";
         reply->deleteLater();
         if(!ok&&!fallback.isEmpty()&&temporary&&replaySafe) {
             QString alternate=fallback;
@@ -100,6 +125,7 @@ void SyncEngine::attemptLogin(const QString& username,const QString& password,bo
         if(response["protocol"].toInt()!=1){state("نسخه سرور با برنامه سازگار نیست.");emit loginFinished(false,false,m_status);return;}
         if(!SyncStorage::configureUser(response["user"].toObject(),&why)){state(why);emit loginFinished(false,false,why);return;}
         SyncStorage::setSetting("edit_policy",response["edit_policy"].toString());
+        m_exchangeSupported=response["sync_protocols"].toArray().contains(2);
         // This verifier is created only after the server authenticated this exact password.
         OfflineCredentials::remember(password);
         m_token=response["token"].toString().toUtf8();m_sessionUsername=SyncStorage::setting("username");
@@ -160,7 +186,47 @@ void SyncEngine::failed(const QString& why,int status) {
 void SyncEngine::synchronize() {
     if(m_busy){m_syncRequested=true;return;}
     if(!m_unlocked||m_token.isEmpty())return;
-    m_timer.stop();m_uploadTimer.stop();m_busy=true;m_syncRequested=false;state("در حال همگام‌سازی…");pull(true);
+    m_timer.stop();m_uploadTimer.stop();m_busy=true;m_syncRequested=false;state("در حال همگام‌سازی…");
+    if(m_exchangeSupported)exchange();else pull(true);
+}
+void SyncEngine::exchange(bool pullOnly) {
+    const QString instance=SyncStorage::setting("instance_id");
+    const auto batches=instance.isEmpty()||pullOnly?QJsonArray():SyncStorage::pendingBatches();
+    if(!instance.isEmpty()&&!pullOnly&&SyncStorage::count("pending")&&batches.isEmpty()) {
+        failed(SyncStorage::lastError(),503);return;
+    }
+    const QJsonObject body{{"protocol",2},{"instance_id",instance},
+        {"after",SyncStorage::setting("cursor").toInt()},{"batches",batches}};
+    request("POST","/v2/sync",body,[this,batches](bool ok,QJsonValue value,QString why){
+        if(!ok) {
+            if(m_lastHttpStatus==404||m_lastHttpStatus==405){m_exchangeSupported=false;pull(true);return;}
+            failed(why,m_lastHttpStatus);return;
+        }
+        const auto envelope=value.toObject();const auto results=envelope["results"].toArray();
+        const bool snapshot=envelope["snapshot"].isObject();
+        if(envelope["protocol"].toInt()!=2||!envelope["results"].isArray()||
+           (snapshot?!results.isEmpty():results.size()!=batches.size())||
+           (!snapshot&&!envelope["feed"].isObject())) {
+            failed("پاسخ همگام‌سازی معتبر نیست.",503);return;
+        }
+        for(int i=0;i<results.size();++i)if(results[i].toObject()["id"]!=batches[i].toObject()["id"]) {
+            failed("شناسه پاسخ همگام‌سازی معتبر نیست.",503);return;
+        }
+        // Receipts are durable before advancing the feed cursor. A crash between
+        // these commits is safe: replayed IDs return the same server receipts.
+        for(const auto& result:results)if(!SyncStorage::recordResult(result.toObject())) {
+            failed(SyncStorage::lastError(),503);return;
+        }
+        const auto feed=envelope["feed"].toObject();
+        bool applied=snapshot?SyncStorage::applySnapshot(envelope["snapshot"].toObject()):SyncStorage::applyChanges(feed);
+        if(!applied){failed(SyncStorage::lastError(),503);return;}
+        SyncStorage::recoverStaleEdits();emit dataChanged();
+        // Drain existing pages before uploading more work, and never recurse
+        // synchronously: each continuation starts another asynchronous request.
+        if(feed["has_more"].toBool()){exchange(true);return;}
+        if(SyncStorage::count("pending")){exchange();return;}
+        finished();
+    });
 }
 void SyncEngine::pull(bool send) {
     bool snapshot=SyncStorage::setting("instance_id").isEmpty();QString path="/v1/snapshot";

@@ -1,0 +1,15 @@
+{
+  "name": "laptop-manager-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "hash-wasm": "4.12.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "laptop-manager",
+  "main": "dist/worker.mjs",
+  "account_id": "3b1377d2c08c08689d77137d56a2f4c7",
+  "compatibility_date": "2026-10-01",
+  "no_bundle": true,
+  "placement": { "mode": "smart" },
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "find_additional_modules": true,
+  "build": { "command": "npm run build" },
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"] }],
+  "durable_objects": {
+    "bindings": [{ "name": "DB", "class_name": "LaptopDatabase" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LaptopDatabase"] }],
+  "r2_buckets": [
+    { "binding": "BACKUPS", "bucket_name": "laptops-private-backups" },
+  ],
+  "triggers": { "crons": ["30 11 * * *"] },
+  "routes": [
+    { "pattern": "laptops.pcpapc172.ir", "custom_domain": true },
+    { "pattern": "laptops-cf.pcpapc172.ir", "custom_domain": true },
+  ],
+}

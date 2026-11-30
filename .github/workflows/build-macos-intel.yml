@@ -45,11 +45,15 @@ jobs:
         run: |
           mkdir -p dist-macos
           cp -R build-macos/laptop_manager.app dist-macos/LaptopManager.app
+          # This app uses SQLite only. Qt's other SQL plugins reference optional
+          # database client libraries that are absent on the hosted runner.
+          qt_plugin_dir="$(qmake -query QT_INSTALL_PLUGINS)"
+          find "$qt_plugin_dir/sqldrivers" -type f -name '*.dylib' ! -name 'libqsqlite.dylib' -delete
           macdeployqt dist-macos/LaptopManager.app -always-overwrite
           test -f dist-macos/LaptopManager.app/Contents/PlugIns/sqldrivers/libqsqlite.dylib
           test -f dist-macos/LaptopManager.app/Contents/PlugIns/platforms/libqcocoa.dylib
           test -f dist-macos/LaptopManager.app/Contents/PlugIns/tls/libqsecuretransportbackend.dylib
-          lipo -verify_arch x86_64 dist-macos/LaptopManager.app/Contents/MacOS/laptop_manager
+          lipo dist-macos/LaptopManager.app/Contents/MacOS/laptop_manager -verify_arch x86_64
           codesign --force --deep --sign - dist-macos/LaptopManager.app
           codesign --verify --deep --strict dist-macos/LaptopManager.app
 

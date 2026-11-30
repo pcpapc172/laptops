@@ -15,6 +15,7 @@ public:
     static QString deviceId();
     static bool configureUser(const QJsonObject& user, QString* error);
     static QJsonObject nextBatch();
+    static QJsonArray pendingBatches(int limit = 20);
     static QJsonArray localEntities();
     static bool hasLegacyRecords();
     static int count(const QString& status);

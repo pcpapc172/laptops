@@ -1,5 +1,7 @@
 # Laptop Manager server operations
 
+**Current hosting (2026-11-10): Cloudflare Worker + SQLite Durable Object + private R2.** Both domain endpoints and release downloads work without a VPS. See [Worker operations](../workers/README.md) for deployment, daily 15:00 Iran backups and recovery. The VPS sections below describe previous deployments.
+
 The deployed endpoint is `https://13.42.221.242`. The database is `/var/lib/laptop-manager/server.db`; application code and its virtual environment are `/opt/laptop-manager`. The service account is `laptop-manager`, without a login shell. The API listens only on loopback port 18080, behind nginx on 443. Port 80 stays free for the existing ACME standalone certificate renewal.
 
 ## Accounts and clients

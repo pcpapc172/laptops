@@ -35,6 +35,7 @@ private:
     void attemptLogin(const QString& username,const QString& password,bool reconnect);
     void tick();
     void pull(bool send);
+    void exchange(bool pullOnly = false);
     void push();
     void finished();
     void failed(const QString& message, int httpStatus);
@@ -49,6 +50,7 @@ private:
     QString m_sessionUsername;
     QString m_sessionPassword;
     bool m_busy=false;
+    bool m_exchangeSupported=false;
     bool m_unlocked=false;
     bool m_syncRequested=false;
     bool m_offlineAvailable=false;

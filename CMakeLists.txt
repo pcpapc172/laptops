@@ -174,6 +174,10 @@ target_link_libraries(test_sync PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSI
 add_test(NAME SyncStorageTest COMMAND test_sync)
 
 add_executable(test_sync_network tests/test_sync_network.cpp src/db/DatabaseManager.cpp src/db/DatabaseManagerInventory.cpp src/sync/SyncStorage.cpp src/sync/SyncEngine.cpp src/sync/OfflineCredentials.cpp)
+add_executable(test_sync_connection_pool tests/test_sync_connection_pool.cpp src/db/DatabaseManager.cpp src/db/DatabaseManagerInventory.cpp src/sync/SyncStorage.cpp src/sync/SyncEngine.cpp src/sync/OfflineCredentials.cpp)
+target_link_libraries(test_sync_connection_pool PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Sql Qt${QT_VERSION_MAJOR}::Network)
+add_test(NAME SyncConnectionPoolTest COMMAND test_sync_connection_pool)
+set_tests_properties(SyncConnectionPoolTest PROPERTIES TIMEOUT 40)
 target_link_libraries(test_sync_network PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Sql Qt${QT_VERSION_MAJOR}::Network)
 if(EXISTS "${CMAKE_SOURCE_DIR}/.server-venv/bin/python")
     add_test(NAME SyncNetworkTest COMMAND test_sync_network "${CMAKE_SOURCE_DIR}/.server-venv/bin/python" "${CMAKE_SOURCE_DIR}")
